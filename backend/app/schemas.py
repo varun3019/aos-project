@@ -17,6 +17,7 @@ class ThreadMetricResponse(BaseModel):
     remote_access_ratio: float
     local_access_count: int
     remote_access_count: int
+    vruntime: float = 0.0
     status: str
     timestamp: datetime
 
@@ -138,7 +139,8 @@ class SchedulerConfig(BaseModel):
     auto_migration_enabled: bool = True
     log_level: str = "INFO"
     monitoring_interval: int = 2
-    simulation_mode: bool = False
+    simulation_mode: bool = True
+    algorithm: str = "cfs_numa"
 
 
 class PerformanceReport(BaseModel):

@@ -77,6 +77,7 @@ export default function Threads() {
     { key: 'preferred_node', label: 'Preferred', sortable: true },
     { key: 'cpu_usage', label: 'CPU %', sortable: true },
     { key: 'memory_usage', label: 'Mem (MB)', sortable: true },
+    { key: 'vruntime', label: 'vruntime', sortable: true },
     { key: 'remote_access_ratio', label: 'Remote %', sortable: true },
     { key: 'status', label: 'Status', sortable: false },
   ]
@@ -194,6 +195,7 @@ export default function Threads() {
                       </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-300">{thread.memory_usage?.toFixed(1)}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-400">{thread.vruntime?.toFixed(3) ?? '0.000'}</td>
                     <td className="px-4 py-3">
                       <span className={`font-mono text-xs ${thread.remote_access_ratio > 0.3 ? 'text-red-400' : 'text-emerald-400'}`}>
                         {(thread.remote_access_ratio * 100).toFixed(1)}%

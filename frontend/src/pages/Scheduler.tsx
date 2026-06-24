@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 import {
   GitBranch,
   ArrowRight,
@@ -10,6 +10,8 @@ import {
   Clock,
   RefreshCw,
   Activity,
+  ArrowRightFromLine,
+  Ban,
 } from 'lucide-react'
 import { api } from '../services/api'
 import type { SchedulerDecision, MigrationEvent } from '../types'
@@ -62,6 +64,8 @@ export default function Scheduler() {
   const [migrations, setMigrations] = useState<MigrationEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [evaluating, setEvaluating] = useState(false)
+  const [evaluateResult, setEvaluateResult] = useState<{ evaluated: number; migrations_triggered: number } | null>(null)
+  const [activeMigrationCount, setActiveMigrationCount] = useState(0)
 
   const fetchData = async () => {
     try {
@@ -71,6 +75,12 @@ export default function Scheduler() {
       ])
       setDecisions(dec)
       setMigrations(mig)
+
+      const recentMigrations = mig.filter((m: MigrationEvent) => {
+        const age = Date.now() - new Date(m.timestamp).getTime()
+        return age < 10000
+      })
+      setActiveMigrationCount(recentMigrations.length)
     } catch {
       // silent
     } finally {
@@ -86,9 +96,15 @@ export default function Scheduler() {
 
   const handleEvaluate = async () => {
     setEvaluating(true)
+    setEvaluateResult(null)
     try {
-      await api.scheduler.evaluate()
+      const result = await api.scheduler.evaluate()
       await fetchData()
+      setEvaluateResult({
+        evaluated: result.evaluated,
+        migrations_triggered: result.migrations_triggered,
+      })
+      setTimeout(() => setEvaluateResult(null), 5000)
     } catch {
       // silent
     } finally {
@@ -103,21 +119,70 @@ export default function Scheduler() {
           <h1 className="text-2xl font-bold text-white">Scheduler</h1>
           <p className="text-sm text-slate-400 mt-1">NUMA-aware migration decisions</p>
         </div>
-        <motion.button
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          onClick={handleEvaluate}
-          disabled={evaluating}
-          className="glass px-4 py-2 text-sm text-slate-300 hover:text-white flex items-center gap-2"
-        >
-          {evaluating ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Brain className="w-3.5 h-3.5" />
+        <div className="flex items-center gap-3">
+          {activeMigrationCount > 0 && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30"
+            >
+              <ArrowRightFromLine className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+              <span className="text-xs font-medium text-amber-300">{activeMigrationCount} active</span>
+            </motion.div>
           )}
-          Evaluate Threads
-        </motion.button>
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={handleEvaluate}
+            disabled={evaluating}
+            className="glass px-4 py-2 text-sm text-slate-300 hover:text-white flex items-center gap-2"
+          >
+            {evaluating ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Brain className="w-3.5 h-3.5" />
+            )}
+            Evaluate Threads
+          </motion.button>
+        </div>
       </div>
+
+      <AnimatePresence>
+        {evaluateResult && evaluateResult.migrations_triggered > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="flex items-center gap-3 px-4 py-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30"
+          >
+            <ArrowRightFromLine className="w-5 h-5 text-emerald-400" />
+            <div>
+              <p className="text-sm font-medium text-emerald-300">
+                {evaluateResult.migrations_triggered} thread{evaluateResult.migrations_triggered > 1 ? 's' : ''} marked for migration
+              </p>
+              <p className="text-xs text-emerald-400/70">
+                Evaluated {evaluateResult.evaluated} threads — {evaluateResult.migrations_triggered} exceeded remote access threshold
+              </p>
+            </div>
+          </motion.div>
+        )}
+        {evaluateResult && evaluateResult.migrations_triggered === 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="flex items-center gap-3 px-4 py-3 rounded-lg bg-slate-500/10 border border-slate-500/30"
+          >
+            <Ban className="w-5 h-5 text-slate-400" />
+            <div>
+              <p className="text-sm font-medium text-slate-300">No migrations needed</p>
+              <p className="text-xs text-slate-400/70">
+                Evaluated {evaluateResult.evaluated} threads — all within acceptable remote access thresholds
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-3">
@@ -159,38 +224,47 @@ export default function Scheduler() {
             </div>
           ) : (
             <div className="glass divide-y divide-white/5 max-h-[600px] overflow-y-auto">
-              {migrations.map((m) => (
-                <motion.div
-                  key={m.id}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  className="p-4 hover:bg-white/5 transition-colors"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs text-numa-300">TID {m.tid}</span>
-                      <ArrowRight className="w-3 h-3 text-slate-600" />
-                      <span className="node-chip node-chip-{m.destination_node}">
-                        Node {m.destination_node}
-                      </span>
+              {migrations.map((m) => {
+                const isRecent = Date.now() - new Date(m.timestamp).getTime() < 10000
+                return (
+                  <motion.div
+                    key={m.id}
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    className={`p-4 hover:bg-white/5 transition-colors ${isRecent ? 'bg-amber-500/5' : ''}`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center gap-2">
+                        {isRecent && (
+                          <span className="relative flex h-2 w-2">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
+                          </span>
+                        )}
+                        <span className="font-mono text-xs text-numa-300">TID {m.tid}</span>
+                        <ArrowRight className="w-3 h-3 text-slate-600" />
+                        <span className={`node-chip node-chip-${m.destination_node}`}>
+                          Node {m.destination_node}
+                        </span>
+                      </div>
+                      {m.success ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-red-400" />
+                      )}
                     </div>
-                    {m.success ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <XCircle className="w-4 h-4 text-red-400" />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 text-[11px] text-slate-500">
-                    <span className="flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {m.migration_time_ms.toFixed(1)}ms
-                    </span>
-                    <span>Node {m.source_node} → Node {m.destination_node}</span>
-                    <span className="text-emerald-400">+{m.estimated_gain.toFixed(1)}% estimated</span>
-                  </div>
-                  <p className="text-[11px] text-slate-600 mt-1">{m.reason}</p>
-                </motion.div>
-              ))}
+                    <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                      <span className="flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {m.migration_time_ms.toFixed(1)}ms
+                      </span>
+                      <span>Node {m.source_node} → Node {m.destination_node}</span>
+                      <span className="text-emerald-400">+{m.estimated_gain.toFixed(1)}% estimated</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1">{m.reason}</p>
+                  </motion.div>
+                )
+              })}
             </div>
           )}
         </div>

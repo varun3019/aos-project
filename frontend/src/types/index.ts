@@ -27,6 +27,7 @@ export interface ThreadInfo {
   remote_access_ratio: number
   local_access_count: number
   remote_access_count: number
+  vruntime: number
   status: string
   timestamp: string
 }
@@ -132,4 +133,5 @@ export interface SchedulerConfig {
   log_level: string
   monitoring_interval: number
   simulation_mode: boolean
+  algorithm: string
 }

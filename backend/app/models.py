@@ -19,6 +19,7 @@ class ThreadMetric(Base):
     remote_access_ratio = Column(Float)
     local_access_count = Column(Integer, default=0)
     remote_access_count = Column(Integer, default=0)
+    vruntime = Column(Float, default=0.0)
     status = Column(String(32), default="running")
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 

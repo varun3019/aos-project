@@ -3,9 +3,10 @@ import time
 import threading
 import random
 import psutil
+from datetime import datetime, timedelta
 from typing import List, Dict, Optional
 from sqlalchemy.orm import Session
-from app.models import ThreadMetric, NumaNodeMetric, SystemMetric, LogEntry
+from app.models import ThreadMetric, NumaNodeMetric, SystemMetric, MigrationEvent, LogEntry
 from app.services.topology_service import TopologyService
 from app.utils.system_utils import (
     get_thread_numa_node,
@@ -25,8 +26,9 @@ class MonitorService:
         self._previous_cpu_times: Dict[int, float] = {}
         self._tracked_pids: List[int] = []
         self._cpu_count = psutil.cpu_count()
-        self._simulation_mode = False
+        self._simulation_mode = True
         self._sim_assignments: Dict[int, int] = {}  # tid -> simulated preferred node
+        self._vruntime: Dict[int, float] = {}  # tid -> cumulative vruntime
 
     def set_simulation_mode(self, enabled: bool):
         self._simulation_mode = enabled
@@ -106,6 +108,10 @@ class MonitorService:
 
                     cpu_percent = min(max(delta * 100 / self._interval, 0), 100)
 
+                    prev_vruntime = self._vruntime.get(tid, 0.0)
+                    vruntime_delta = cpu_percent * 0.01 * self._interval
+                    self._vruntime[tid] = prev_vruntime + vruntime_delta
+
                     effective_node = numa_node
 
                     local_count = 100
@@ -128,6 +134,7 @@ class MonitorService:
                         remote_access_ratio=round(remote_ratio, 4),
                         local_access_count=local_count,
                         remote_access_count=remote_count,
+                        vruntime=round(self._vruntime.get(tid, 0.0), 4),
                         status="running",
                     )
                     db.add(metric)
@@ -158,7 +165,7 @@ class MonitorService:
     def _collect_numa_node_metrics(self, db: Session):
         topology = self.topology_service.get_topology()
         for node in topology:
-            node_load = random.uniform(55, 85) if self._simulation_mode else 0.0
+            node_load = random.uniform(30, 85) if self._simulation_mode else 0.0
             metric = NumaNodeMetric(
                 node_id=node["node_id"],
                 total_memory=node.get("total_memory", 0),
@@ -179,7 +186,7 @@ class MonitorService:
                 used_memory=0,
                 cpu_count=max(sim_cpu_count, 1),
                 active_threads=0,
-                node_load=random.uniform(15, 40),
+                node_load=random.uniform(20, 70),
             )
             db.add(sim_metric)
 
@@ -200,18 +207,33 @@ class MonitorService:
 
     def _collect_system_metrics(self, db: Session):
         topo = self.topology_service.get_topology()
+
+        recent_cutoff = datetime.utcnow() - timedelta(seconds=10)
+        recent_migrations = db.query(MigrationEvent).filter(
+            MigrationEvent.timestamp >= recent_cutoff
+        ).count()
+
+        thread_count = db.query(ThreadMetric.tid).distinct().count()
+
         metric = SystemMetric(
             total_cpus=self.topology_service.get_total_cpus(),
             total_memory=self.topology_service.get_total_memory(),
             used_memory=psutil.virtual_memory().used / (1024 * 1024),
             cpu_percent=psutil.cpu_percent(interval=0.1),
-            running_threads=0,
-            active_migrations=0,
+            running_threads=thread_count,
+            active_migrations=recent_migrations,
             scheduler_efficiency=round(
                 self._calculate_scheduler_efficiency(), 2
             ),
         )
         db.add(metric)
+        db.commit()
+
+        self._prune_old_system_metrics(db)
+
+    def _prune_old_system_metrics(self, db: Session):
+        cutoff = datetime.utcnow() - timedelta(hours=1)
+        db.query(SystemMetric).filter(SystemMetric.timestamp < cutoff).delete()
         db.commit()
 
     def _calculate_scheduler_efficiency(self) -> float:
@@ -237,16 +259,21 @@ class MonitorService:
         )
 
     def get_latest_thread_metrics(self, db: Session) -> List[ThreadMetric]:
-        sub = db.query(ThreadMetric.tid, ThreadMetric.timestamp.label("max_ts")).subquery()
-        latest = (
+        all_recent = (
             db.query(ThreadMetric)
-            .join(sub, (ThreadMetric.tid == sub.c.tid) & (ThreadMetric.timestamp == sub.c.max_ts))
-            .order_by(ThreadMetric.cpu_usage.desc())
-            .limit(50)
+            .order_by(ThreadMetric.timestamp.desc())
+            .limit(500)
             .all()
         )
+        seen = set()
+        latest = []
+        for m in all_recent:
+            if m.tid not in seen:
+                seen.add(m.tid)
+                latest.append(m)
+        latest.sort(key=lambda x: x.cpu_usage, reverse=True)
+
         # Apply simulation at query time if active
-        # Expunge from session first to avoid ORM tracking issues
         if self._simulation_mode:
             topology = self.topology_service.get_topology()
             if len(topology) <= 1:
@@ -254,11 +281,23 @@ class MonitorService:
                 for metric in latest:
                     db.expunge(metric)
                     if metric.tid not in self._sim_assignments:
-                        self._sim_assignments[metric.tid] = 1 if _rand.random() < 0.35 else 0
+                        r = _rand.random()
+                        if r < 0.30:
+                            self._sim_assignments[metric.tid] = 1  # 0→1
+                        elif r < 0.50:
+                            self._sim_assignments[metric.tid] = 2  # 1→0
+                        else:
+                            self._sim_assignments[metric.tid] = 0  # stay
                     sim_pref = self._sim_assignments[metric.tid]
-                    if sim_pref != 0:
+                    if sim_pref == 1:
                         metric.preferred_node = 1
                         metric.current_node = 0
+                        metric.remote_access_ratio = round(_rand.uniform(0.35, 0.65), 4)
+                        metric.remote_access_count = int(metric.remote_access_ratio * 100)
+                        metric.local_access_count = 100 - metric.remote_access_count
+                    elif sim_pref == 2:
+                        metric.preferred_node = 0
+                        metric.current_node = 1
                         metric.remote_access_ratio = round(_rand.uniform(0.35, 0.65), 4)
                         metric.remote_access_count = int(metric.remote_access_ratio * 100)
                         metric.local_access_count = 100 - metric.remote_access_count

@@ -58,7 +58,21 @@ manager = ConnectionManager()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+
+    # Migrate existing tables: add vruntime column if missing
+    from app.database import SessionLocal as _SessionLocal
+    _db = _SessionLocal()
+    try:
+        _db.execute("ALTER TABLE thread_metrics ADD COLUMN vruntime FLOAT DEFAULT 0.0")
+        _db.commit()
+    except Exception:
+        _db.rollback()
+    finally:
+        _db.close()
+
     topology_service.discover()
+    monitor_service.set_simulation_mode(True)
+    scheduler_service.update_config(simulation_mode=True)
     monitor_service.start(interval=2.0)
 
     async def periodic_broadcast():
@@ -84,6 +98,7 @@ async def lifespan(app: FastAPI):
                                 "current_node": t.current_node,
                                 "preferred_node": t.preferred_node,
                                 "remote_access_ratio": t.remote_access_ratio,
+                                "vruntime": getattr(t, 'vruntime', 0.0) or 0.0,
                                 "status": t.status,
                             }
                         )

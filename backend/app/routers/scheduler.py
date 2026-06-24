@@ -62,16 +62,27 @@ async def evaluate_threads(
 ):
     metrics = monitor_service.get_latest_thread_metrics(db)
     decisions = []
-    for metric in metrics[:20]:
+    migrations_count = 0
+    for metric in metrics[:50]:
         decision = scheduler_service.analyze_thread(metric, db)
         decisions.append(
             {
                 "tid": decision.tid,
+                "pid": decision.pid,
                 "decision": decision.decision,
                 "reason": decision.reason,
+                "current_node": decision.current_node,
+                "preferred_node": decision.preferred_node,
+                "confidence_score": decision.confidence_score,
             }
         )
-    return {"evaluated": len(decisions), "decisions": decisions}
+        if decision.decision == "migrate":
+            migrations_count += 1
+    return {
+        "evaluated": len(decisions),
+        "migrations_triggered": migrations_count,
+        "decisions": decisions,
+    }
 
 
 @router.post("/migrate", response_model=MigrationEventResponse)
@@ -117,6 +128,7 @@ async def update_config(
         cooldown=config.migration_cooldown_seconds,
         auto_migration=config.auto_migration_enabled,
         simulation_mode=config.simulation_mode,
+        algorithm=config.algorithm,
     )
     monitor_service.set_simulation_mode(config.simulation_mode)
     return config

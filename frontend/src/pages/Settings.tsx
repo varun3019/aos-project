@@ -10,6 +10,7 @@ import {
   Bell,
   Download,
   FlaskConical,
+  GitBranch,
 } from 'lucide-react'
 import { api } from '../services/api'
 import type { SchedulerConfig } from '../types'
@@ -21,7 +22,8 @@ export default function SettingsPage() {
     auto_migration_enabled: true,
     log_level: 'INFO',
     monitoring_interval: 2,
-    simulation_mode: false,
+    simulation_mode: true,
+    algorithm: 'cfs_numa',
   })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -151,6 +153,34 @@ export default function SettingsPage() {
               }`}
             />
           </button>
+        </div>
+
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <GitBranch className="w-4 h-4 text-numa-400" />
+            <h3 className="text-sm font-semibold text-white">Scheduler Algorithm</h3>
+          </div>
+          <p className="text-xs text-slate-500 mb-3">
+            Algorithm used for migration decisions
+          </p>
+          <select
+            value={config.algorithm}
+            onChange={(e) => setConfig({ ...config, algorithm: e.target.value })}
+            className="glass px-3 py-2 text-sm text-slate-200 w-full mt-2 focus:outline-none focus:border-numa-500/40"
+          >
+            <option value="cfs_numa" className="bg-slate-900">CFS NUMA (default)</option>
+            <option value="simple_threshold" className="bg-slate-900">Simple Threshold</option>
+          </select>
+          {config.algorithm === 'cfs_numa' && (
+            <p className="text-[11px] text-numa-400/70 mt-2">
+              Considers load imbalance, remote access penalty, and migration cost for balanced NUMA scheduling.
+            </p>
+          )}
+          {config.algorithm === 'simple_threshold' && (
+            <p className="text-[11px] text-slate-400/70 mt-2">
+              Migrates when remote access ratio exceeds threshold and destination node has lower load.
+            </p>
+          )}
         </div>
 
         <div>
